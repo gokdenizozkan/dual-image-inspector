@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -71,40 +72,63 @@
             gap: 0.5rem;
             align-items: center;
         }
+
+        .sr-only {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border-width: 0;
+        }
+
+        figure.viewport:focus-visible {
+            outline: 3px solid var(--theme-color-action-focus);
+            outline-offset: -3px;
+        }
     </style>
 </head>
+
 <body>
 
     <header>
         <h1>Dual Image Inspector</h1>
         <p>
             <small>
-                Click a panel to focus • <strong>Ctrl+V</strong> to paste image • <strong>Wheel</strong> to zoom • <strong>Drag</strong> to pan
+                Click a panel to focus • <strong>Ctrl+V</strong> to paste image • <strong>Wheel</strong> to zoom •
+                <strong>Drag</strong> to pan
             </small>
         </p>
 
+        <div id="announcer" class="sr-only" aria-live="polite"></div>
+
         <menu>
             <button id="button-layout">Layout: Side-by-Side</button>
-            <button id="button-mirror">Mirror Actions: OFF</button>
+            <button id="button-mirror" aria-pressed="false">Mirror Actions: OFF</button>
             <button id="button-reset-positions">Reset Positions</button>
         </menu>
     </header>
 
     <main id="inspector-workspace">
-        <figure class="viewport" id="view-1" data-active="true">
+        <figure class="viewport" id="view-1" data-active="true" tabindex="0" role="region" aria-label="View 1">
             <figcaption id="caption-1">
                 <strong>View 1</strong><br>
-                Paste Image Here
+                Paste Image Here or Press Enter to Upload
             </figcaption>
             <img id="image-1" src="" alt="Inspection View 1">
+            <input type="file" id="input-1" accept="image/*" hidden>
         </figure>
 
-        <figure class="viewport" id="view-2" data-active="false">
+        <figure class="viewport" id="view-2" data-active="false" tabindex="0" role="region" aria-label="View 2">
             <figcaption id="caption-2">
                 <strong>View 2</strong><br>
-                Paste Image Here
+                Paste Image Here or Press Enter to Upload
             </figcaption>
             <img id="image-2" src="" alt="Inspection View 2">
+            <input type="file" id="input-2" accept="image/*" hidden>
         </figure>
     </main>
 
@@ -122,35 +146,83 @@
         let dragStartX, dragStartY;
         let dragSourceId;
 
+        const announcer = document.getElementById('announcer');
+
+        function announce(message) {
+            announcer.textContent = '';
+            requestAnimationFrame(() => { announcer.textContent = message; });
+        }
+
         document.getElementById('button-layout').addEventListener('click', () => {
             const workspace = document.getElementById('inspector-workspace');
             const button = document.getElementById('button-layout');
             workspace.classList.toggle('layout-vertical');
-            button.textContent = workspace.classList.contains('layout-vertical') ? "Layout: Vertical" : "Layout: Side-by-Side";
+            const isVertical = workspace.classList.contains('layout-vertical');
+            button.textContent = isVertical ? "Layout: Vertical" : "Layout: Side-by-Side";
         });
 
         document.getElementById('button-mirror').addEventListener('click', () => {
             state.mirror = !state.mirror;
             const button = document.getElementById('button-mirror');
             button.textContent = state.mirror ? "Mirror Actions: ON" : "Mirror Actions: OFF";
+            button.setAttribute('aria-pressed', state.mirror);
+            announce(state.mirror ? "Mirror actions enabled" : "Mirror actions disabled");
         });
 
         document.getElementById('button-reset-positions').addEventListener('click', () => {
             [1, 2].forEach(viewId => {
                 state.views[viewId].x = 0;
                 state.views[viewId].y = 0;
+                state.views[viewId].scale = 1; // Also reset scale
                 updateTransform(viewId);
             });
+            announce("Positions and zoom reset");
         });
 
         function setFocus(viewId) {
             state.activeViewId = viewId;
-            document.querySelectorAll('figure.viewport').forEach(element => element.setAttribute('data-active', 'false'));
+            document.querySelectorAll('figure.viewport').forEach(element => {
+                element.setAttribute('data-active', 'false');
+            });
             document.getElementById(`view-${viewId}`).setAttribute('data-active', 'true');
         }
 
         document.getElementById('view-1').addEventListener('click', () => setFocus(1));
         document.getElementById('view-2').addEventListener('click', () => setFocus(2));
+
+        // File input handling
+        [1, 2].forEach(viewId => {
+            const input = document.getElementById(`input-${viewId}`);
+            input.addEventListener('change', (event) => {
+                const file = event.target.files[0];
+                if (file) {
+                    loadImage(viewId, file);
+                }
+                input.value = '';
+            });
+        });
+
+        function loadImage(viewId, blob) {
+            const view = state.views[viewId];
+            if (view.objectUrl) {
+                URL.revokeObjectURL(view.objectUrl);
+            }
+
+            const objectUrl = URL.createObjectURL(blob);
+            view.objectUrl = objectUrl;
+
+            const image = view.element;
+            const caption = document.getElementById(`caption-${viewId}`);
+
+            image.src = objectUrl;
+            image.style.display = 'block';
+            caption.style.display = 'none';
+
+            image.alt = `Loaded image in View ${viewId}`;
+
+            resetView(viewId);
+            announce(`Image loaded into View ${viewId}`);
+        }
 
         document.addEventListener('paste', (event) => {
             const clipboardData = event.clipboardData || (event.originalEvent && event.originalEvent.clipboardData);
@@ -161,23 +233,7 @@
             for (const item of clipboardData.items) {
                 if (item.type.indexOf('image') === 0) {
                     const blob = item.getAsFile();
-
-                    const view = state.views[targetViewId];
-                    if (view.objectUrl) {
-                        URL.revokeObjectURL(view.objectUrl);
-                    }
-
-                    const objectUrl = URL.createObjectURL(blob);
-                    view.objectUrl = objectUrl;
-
-                    const image = view.element;
-                    const caption = document.getElementById(`caption-${targetViewId}`);
-
-                    image.src = objectUrl;
-                    image.style.display = 'block';
-                    caption.style.display = 'none';
-
-                    resetView(targetViewId);
+                    loadImage(targetViewId, blob);
                     break;
                 }
             }
@@ -193,6 +249,10 @@
         function startPan(event, viewId) {
             if (event.button !== 0) return;
             event.preventDefault();
+            // Focus the view on interaction
+            if (state.activeViewId !== viewId) {
+                setFocus(viewId);
+            }
 
             isDragging = true;
             dragStartX = event.clientX;
@@ -211,12 +271,7 @@
             dragStartX = event.clientX;
             dragStartY = event.clientY;
 
-            applyPan(dragSourceId, deltaX, deltaY);
-
-            if (state.mirror) {
-                const otherViewId = dragSourceId === 1 ? 2 : 1;
-                applyPan(otherViewId, deltaX, deltaY);
-            }
+            mirrorPan(dragSourceId, deltaX, deltaY);
         }
 
         function applyPan(viewId, deltaX, deltaY) {
@@ -233,12 +288,11 @@
             event.preventDefault();
             const scaleAmount = -event.deltaY * 0.001;
 
-            applyZoom(viewId, scaleAmount);
-
-            if (state.mirror) {
-                const otherViewId = viewId === 1 ? 2 : 1;
-                applyZoom(otherViewId, scaleAmount);
+            if (state.activeViewId !== viewId) {
+                setFocus(viewId);
             }
+
+            mirrorZoom(viewId, scaleAmount);
         }
 
         function applyZoom(viewId, amount) {
@@ -247,9 +301,64 @@
             updateTransform(viewId);
         }
 
+        function mirrorPan(viewId, dx, dy) {
+            applyPan(viewId, dx, dy);
+            if (state.mirror) applyPan(viewId === 1 ? 2 : 1, dx, dy);
+        }
+
+        function mirrorZoom(viewId, amount) {
+            applyZoom(viewId, amount);
+            if (state.mirror) applyZoom(viewId === 1 ? 2 : 1, amount);
+        }
+
         function updateTransform(viewId) {
             const view = state.views[viewId];
             view.element.style.transform = `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})`;
+        }
+
+        // Keyboard handling
+        function handleKeydown(event, viewId) {
+            const PAN_STEP = 20;
+            const ZOOM_STEP = 0.1;
+
+            let handled = false;
+
+            switch (event.key) {
+                case 'Enter':
+                case ' ':
+                    document.getElementById(`input-${viewId}`).click();
+                    handled = true;
+                    break;
+                case 'ArrowUp':
+                    mirrorPan(viewId, 0, -PAN_STEP);
+                    handled = true;
+                    break;
+                case 'ArrowDown':
+                    mirrorPan(viewId, 0, PAN_STEP);
+                    handled = true;
+                    break;
+                case 'ArrowLeft':
+                    mirrorPan(viewId, -PAN_STEP, 0);
+                    handled = true;
+                    break;
+                case 'ArrowRight':
+                    mirrorPan(viewId, PAN_STEP, 0);
+                    handled = true;
+                    break;
+                case '+':
+                case '=':
+                    mirrorZoom(viewId, ZOOM_STEP);
+                    handled = true;
+                    break;
+                case '-':
+                    mirrorZoom(viewId, -ZOOM_STEP);
+                    handled = true;
+                    break;
+            }
+
+            if (handled) {
+                event.preventDefault();
+            }
         }
 
         [1, 2].forEach(viewId => {
@@ -260,9 +369,22 @@
             figure.addEventListener('pointercancel', cancelDrag);
             figure.addEventListener('lostpointercapture', cancelDrag);
             figure.addEventListener('wheel', (event) => handleZoom(event, viewId), { passive: false });
+            figure.addEventListener('keydown', (event) => handleKeydown(event, viewId));
+
+        });
+
+        document.getElementById('inspector-workspace').addEventListener('focusin', (event) => {
+            const figure = event.target.closest('figure.viewport');
+            if (figure) {
+                const viewId = figure.id === 'view-1' ? 1 : 2;
+                if (state.activeViewId !== viewId) {
+                    setFocus(viewId);
+                }
+            }
         });
 
         window.addEventListener('blur', cancelDrag);
     </script>
 </body>
+
 </html>
