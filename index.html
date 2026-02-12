@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dual Image Inspector</title>
+
+    <link rel="stylesheet" href="sakura/sakura.css" type="text/css">
+    <link rel="stylesheet" href="muvazin.css" type="text/css">
+
+    <style>
+        body {
+            max-width: 95vw;
+            padding: 1rem;
+        }
+
+        #inspector-workspace {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            height: 70vh;
+            margin-top: 1rem;
+        }
+
+        #inspector-workspace.layout-vertical {
+            grid-template-columns: 1fr;
+            grid-template-rows: 1fr 1fr;
+        }
+
+        figure.viewport {
+            margin: 0;
+            padding: 0;
+            position: relative;
+            overflow: hidden;
+            border: 2px solid var(--theme-color-text-reading);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background-color: var(--theme-color-block-background);
+            cursor: grab;
+            touch-action: none;
+        }
+
+        figure.viewport:active {
+            cursor: grabbing;
+        }
+
+        figure.viewport[data-active="true"] {
+            border-color: var(--theme-color-action-focus);
+        }
+
+        figure.viewport img {
+            position: absolute;
+            max-width: none;
+            transform-origin: 0 0;
+            pointer-events: none;
+            display: none;
+        }
+
+        figcaption {
+            pointer-events: none;
+            text-align: center;
+            color: var(--theme-color-text-reading);
+            padding: 1rem;
+        }
+
+        menu {
+            padding: 0;
+            margin: 0;
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Dual Image Inspector</h1>
+        <p>
+            <small>
+                Click a panel to focus • <strong>Ctrl+V</strong> to paste image • <strong>Wheel</strong> to zoom • <strong>Drag</strong> to pan
+            </small>
+        </p>
+
+        <menu>
+            <button id="button-layout">Layout: Side-by-Side</button>
+            <button id="button-mirror">Mirror Actions: OFF</button>
+            <button id="button-reset-positions">Reset Positions</button>
+        </menu>
+    </header>
+
+    <main id="inspector-workspace">
+        <figure class="viewport" id="view-1" data-active="true">
+            <figcaption id="caption-1">
+                <strong>View 1</strong><br>
+                Paste Image Here
+            </figcaption>
+            <img id="image-1" src="" alt="Inspection View 1">
+        </figure>
+
+        <figure class="viewport" id="view-2" data-active="false">
+            <figcaption id="caption-2">
+                <strong>View 2</strong><br>
+                Paste Image Here
+            </figcaption>
+            <img id="image-2" src="" alt="Inspection View 2">
+        </figure>
+    </main>
+
+    <script>
+        const state = {
+            mirror: false,
+            activeViewId: 1,
+            views: {
+                1: { x: 0, y: 0, scale: 1, element: document.getElementById('image-1'), objectUrl: null },
+                2: { x: 0, y: 0, scale: 1, element: document.getElementById('image-2'), objectUrl: null }
+            }
+        };
+
+        let isDragging = false;
+        let dragStartX, dragStartY;
+        let dragSourceId;
+
+        document.getElementById('button-layout').addEventListener('click', () => {
+            const workspace = document.getElementById('inspector-workspace');
+            const button = document.getElementById('button-layout');
+            workspace.classList.toggle('layout-vertical');
+            button.textContent = workspace.classList.contains('layout-vertical') ? "Layout: Vertical" : "Layout: Side-by-Side";
+        });
+
+        document.getElementById('button-mirror').addEventListener('click', () => {
+            state.mirror = !state.mirror;
+            const button = document.getElementById('button-mirror');
+            button.textContent = state.mirror ? "Mirror Actions: ON" : "Mirror Actions: OFF";
+        });
+
+        document.getElementById('button-reset-positions').addEventListener('click', () => {
+            [1, 2].forEach(viewId => {
+                state.views[viewId].x = 0;
+                state.views[viewId].y = 0;
+                updateTransform(viewId);
+            });
+        });
+
+        function setFocus(viewId) {
+            state.activeViewId = viewId;
+            document.querySelectorAll('figure.viewport').forEach(element => element.setAttribute('data-active', 'false'));
+            document.getElementById(`view-${viewId}`).setAttribute('data-active', 'true');
+        }
+
+        document.getElementById('view-1').addEventListener('click', () => setFocus(1));
+        document.getElementById('view-2').addEventListener('click', () => setFocus(2));
+
+        document.addEventListener('paste', (event) => {
+            const clipboardData = event.clipboardData || (event.originalEvent && event.originalEvent.clipboardData);
+            if (!clipboardData) return;
+
+            const targetViewId = state.activeViewId;
+
+            for (const item of clipboardData.items) {
+                if (item.type.indexOf('image') === 0) {
+                    const blob = item.getAsFile();
+
+                    const view = state.views[targetViewId];
+                    if (view.objectUrl) {
+                        URL.revokeObjectURL(view.objectUrl);
+                    }
+
+                    const objectUrl = URL.createObjectURL(blob);
+                    view.objectUrl = objectUrl;
+
+                    const image = view.element;
+                    const caption = document.getElementById(`caption-${targetViewId}`);
+
+                    image.src = objectUrl;
+                    image.style.display = 'block';
+                    caption.style.display = 'none';
+
+                    resetView(targetViewId);
+                    break;
+                }
+            }
+        });
+
+        function resetView(viewId) {
+            state.views[viewId].x = 0;
+            state.views[viewId].y = 0;
+            state.views[viewId].scale = 1;
+            updateTransform(viewId);
+        }
+
+        function startPan(event, viewId) {
+            if (event.button !== 0) return;
+            event.preventDefault();
+
+            isDragging = true;
+            dragStartX = event.clientX;
+            dragStartY = event.clientY;
+            dragSourceId = viewId;
+
+            event.currentTarget.setPointerCapture(event.pointerId);
+        }
+
+        function onPointerMove(event) {
+            if (!isDragging) return;
+
+            const deltaX = event.clientX - dragStartX;
+            const deltaY = event.clientY - dragStartY;
+
+            dragStartX = event.clientX;
+            dragStartY = event.clientY;
+
+            applyPan(dragSourceId, deltaX, deltaY);
+
+            if (state.mirror) {
+                const otherViewId = dragSourceId === 1 ? 2 : 1;
+                applyPan(otherViewId, deltaX, deltaY);
+            }
+        }
+
+        function applyPan(viewId, deltaX, deltaY) {
+            state.views[viewId].x += deltaX;
+            state.views[viewId].y += deltaY;
+            updateTransform(viewId);
+        }
+
+        function cancelDrag() {
+            isDragging = false;
+        }
+
+        function handleZoom(event, viewId) {
+            event.preventDefault();
+            const scaleAmount = -event.deltaY * 0.001;
+
+            applyZoom(viewId, scaleAmount);
+
+            if (state.mirror) {
+                const otherViewId = viewId === 1 ? 2 : 1;
+                applyZoom(otherViewId, scaleAmount);
+            }
+        }
+
+        function applyZoom(viewId, amount) {
+            const view = state.views[viewId];
+            view.scale = Math.min(Math.max(view.scale + amount * view.scale, 0.1), 10);
+            updateTransform(viewId);
+        }
+
+        function updateTransform(viewId) {
+            const view = state.views[viewId];
+            view.element.style.transform = `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})`;
+        }
+
+        [1, 2].forEach(viewId => {
+            const figure = document.getElementById(`view-${viewId}`);
+            figure.addEventListener('pointerdown', (event) => startPan(event, viewId));
+            figure.addEventListener('pointermove', onPointerMove);
+            figure.addEventListener('pointerup', cancelDrag);
+            figure.addEventListener('pointercancel', cancelDrag);
+            figure.addEventListener('lostpointercapture', cancelDrag);
+            figure.addEventListener('wheel', (event) => handleZoom(event, viewId), { passive: false });
+        });
+
+        window.addEventListener('blur', cancelDrag);
+    </script>
+</body>
+</html>
